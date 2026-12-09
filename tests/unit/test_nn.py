@@ -14,7 +14,12 @@ import numpy as np
 import pytest
 from jaxtyping import Array, TypeCheckError
 
-from jaxmore.nn import AbstractScanNNTrainer, masked_mean, shuffle_and_batch
+from jaxmore.nn import (
+    AbstractScanNNTrainer,
+    EpochWindow,
+    masked_mean,
+    shuffle_and_batch,
+)
 
 CountCompiles = Callable[[], AbstractContextManager[list[int]]]
 
@@ -768,7 +773,7 @@ def _resumable_step(
 
 
 def _resumable_run(
-    carry: Any, data: Any, num_epochs: int, *, jit: bool, **kw: Any
+    carry: Any, data: Any, num_epochs: int, *, jit: bool, start: Any = 0
 ) -> tuple[Any, Array]:
     trainer = _ResumableTrainer(make_step=_resumable_step, loss_agg_fn=masked_mean)
     return trainer.run(
@@ -777,16 +782,14 @@ def _resumable_run(
         num_epochs=num_epochs,
         batch_size=2,
         key=jr.key(3),
-        epoch_keys="fold_in",
-        total_epochs=_TOTAL,
+        window=EpochWindow(start, _TOTAL),
         jit=jit,
-        **kw,
     )
 
 
 @pytest.mark.parametrize("mode", ["eager", "run_jit", "outer_jax_jit"])
 def test_run_in_chunks_matches_one_run(mode: str) -> None:
-    """``run(n1)`` then ``run(n2, epoch_offset=n1)`` equals ``run(n1 + n2)``."""
+    """``run(n1)`` then ``run(n2)`` from ``start=n1`` equals ``run(n1 + n2)``."""
     n1, n2 = 3, _TOTAL - 3
     trainer = _ResumableTrainer(make_step=_resumable_step, loss_agg_fn=masked_mean)
     carry0, data = trainer.init(key=jr.key(0), X=jnp.arange(5.0))
@@ -795,14 +798,14 @@ def test_run_in_chunks_matches_one_run(mode: str) -> None:
     full_carry, full_losses = _resumable_run(carry0, data, _TOTAL, jit=jit)
 
     if mode == "outer_jax_jit":
-        # The offset is a tracer here, as it is when read from a State.
+        # The start is a tracer here, as it is when read from a State.
         second = jax.jit(
-            lambda c, off: _resumable_run(c, data, n2, jit=False, epoch_offset=off)
+            lambda c, off: _resumable_run(c, data, n2, jit=False, start=off)
         )
     else:
 
         def second(c: Any, off: Array) -> tuple[Any, Array]:
-            return _resumable_run(c, data, n2, jit=jit, epoch_offset=off)
+            return _resumable_run(c, data, n2, jit=jit, start=off)
 
     mid_carry, losses1 = _resumable_run(carry0, data, n1, jit=jit)
     end_carry, losses2 = second(mid_carry, jnp.asarray(n1))
@@ -833,44 +836,27 @@ def _recording_step(
 
 
 @pytest.mark.parametrize("jit", [True, False])
-def test_run_default_keys_split_by_local_index(*, jit: bool) -> None:
-    """By default epoch keys are ``jr.split(key, n)``, by local index.
+@pytest.mark.parametrize("start", [None, 10])
+def test_run_epoch_keys_and_indices(*, jit: bool, start: int | None) -> None:
+    """Epoch keys and indices, without and with an `EpochWindow`.
 
-    An offset shifts ``epoch_idx`` but not the default keys. (At offset 0,
-    ``jr.split(key, n)[i]`` equals ``jr.fold_in(key, i)`` on current JAX, so the
-    offset is what tells the two modes apart.) The hook uses the old signature,
-    without ``total_epochs``.
+    With no window (the default, as before this option existed) the keys are
+    ``jr.split(key, n)`` and the indices ``arange(n)``. With a window they are
+    ``jr.fold_in(key, start + i)`` and ``start + arange(n)``. The hook uses the
+    old signature, so a window without ``total`` must not pass ``total_epochs``.
     """
-    n, key, offset = 4, jr.key(5), 10
+    n, key = 4, jr.key(5)
     trainer = _RecordingTrainer(make_step=_recording_step, loss_agg_fn=masked_mean)
     carry, epoch_data = trainer.init(key=jr.key(0), X=jnp.arange(4.0))
+    window = None if start is None else EpochWindow(start)
     _, losses = trainer.run(
-        carry,
-        epoch_data,
-        num_epochs=n,
-        batch_size=2,
-        key=key,
-        jit=jit,
-        epoch_offset=offset,
+        carry, epoch_data, num_epochs=n, batch_size=2, key=key, jit=jit, window=window
     )
-    keys = jr.split(key, n)
-    expected = jnp.sum(jr.key_data(keys), axis=-1) * 100 + offset + jnp.arange(n)
+    if start is None:
+        idx, keys = jnp.arange(n), jr.split(key, n)
+    else:
+        idx = start + jnp.arange(n)
+        keys = jnp.stack([jr.key_data(jr.fold_in(key, int(i))) for i in idx])
+        keys = jr.wrap_key_data(keys)
+    expected = jnp.sum(jr.key_data(keys), axis=-1) * 100 + idx
     np.testing.assert_array_equal(losses, expected.astype(float))
-
-
-def test_run_rejects_unknown_epoch_keys() -> None:
-    """A typo in ``epoch_keys`` fails rather than silently using "split"."""
-    trainer = _TrivialTrainer(make_step=_sum_step, loss_agg_fn=masked_mean)
-    carry, epoch_data = trainer.init(key=jr.key(0), X=jnp.arange(4.0))
-    # Unwrap the test suite's runtime type checker to reach `run`'s own check.
-    run = inspect.unwrap(AbstractScanNNTrainer.run)
-    with pytest.raises(ValueError, match="epoch_keys"):
-        run(
-            trainer,
-            carry,
-            epoch_data,
-            num_epochs=2,
-            batch_size=2,
-            key=jr.key(1),
-            epoch_keys="bogus",
-        )

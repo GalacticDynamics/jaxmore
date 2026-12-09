@@ -633,11 +633,13 @@ Keys returned by the hook take precedence over the static `step_kw` passed to
 them, so they reach `make_step` as ordinary runtime values.
 
 This ramp restarts on every `run()` call. To train in several calls and get the
-same result as one call, pass `epoch_offset` (the number of epochs already
-done), `total_epochs` (the planned total) and `epoch_keys="fold_in"`, and thread
-the carry. The hooks then get the global `epoch_idx` and a `total_epochs`
-keyword, and the schedule should use `total_epochs` in place of `num_epochs`.
-The `run()` docstring has an example.
+same result as one call, thread the carry and pass
+`window=EpochWindow(start, total)`, where `start` is the number of epochs
+already done and `total` the planned total. The hooks then get the global
+`epoch_idx` and a `total_epochs` keyword, so the schedule should divide by
+`total_epochs - 1` rather than `num_epochs - 1`. If `total_epochs` may be
+traced, use `jnp.maximum` rather than a Python `if`. The `run()` docstring has
+an example.
 
 ##### Resampling data each epoch — `prepare_data_args`
 

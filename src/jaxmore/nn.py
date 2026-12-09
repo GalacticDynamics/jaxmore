@@ -3,6 +3,11 @@
 Neural network training utilities.
 """
 
-__all__ = ("AbstractScanNNTrainer", "masked_mean", "shuffle_and_batch")
+__all__ = ("AbstractScanNNTrainer", "EpochWindow", "masked_mean", "shuffle_and_batch")
 
-from ._src.nn import AbstractScanNNTrainer, masked_mean, shuffle_and_batch
+from ._src.nn import (
+    AbstractScanNNTrainer,
+    EpochWindow,
+    masked_mean,
+    shuffle_and_batch,
+)
