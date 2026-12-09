@@ -37,6 +37,37 @@ jobs:
       - name: Lint
         run: uv run --frozen nox -s lint
 
+  docs:
+    # The docs build runs the code blocks on every page and fails when one
+    # raises, or when a link or anchor is broken.
+    name: Docs build
+    runs-on: ubuntu-latest
+    needs: [format]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0 # hatch-vcs reads the version from the tags
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: uv sync --no-default-groups --group nox --locked
+
+      - name: Build the docs
+        run: uv run --frozen nox -s docs
+
+      # A preview of the built site: download it from the run's summary page.
+      - name: Upload the built docs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-html
+          path: site
+          retention-days: 14
+
   tests:
     name: Check Python ${{ matrix.python-version }} on ${{ matrix.runs-on }}
     runs-on: ${{ matrix.runs-on }}
@@ -107,7 +138,7 @@ jobs:
   status:
     name: CI Pass
     runs-on: ubuntu-latest
-    needs: [format, tests, benchmarks]
+    needs: [format, docs, tests, benchmarks]
     if: always()
     steps:
       - name: All required jobs passed

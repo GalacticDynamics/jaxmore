@@ -1,0 +1,121 @@
+[project]
+copyright        = "Copyright &copy; 2026 jaxmore Developers"
+edit_uri         = "edit/main/docs/"
+repo_name        = "GalacticDynamics/jaxmore"
+repo_url         = "https://github.com/GalacticDynamics/jaxmore"
+site_description = "There's more to JAX."
+site_name        = "jaxmore"
+site_url         = "https://galacticdynamics.github.io/jaxmore/"
+
+# `docs/` also holds the logo script; only Markdown pages are built.
+nav = [
+  { "Home" = "index.md" },
+  { "Start" = [
+    "start/what-it-does.md",
+    "start/is-it-right.md",
+    "start/quickstart.md",
+  ] },
+  { "Tutorials" = [
+    "tutorials/index.md",
+    "tutorials/kepler.md",
+    "tutorials/train-a-regressor.md",
+  ] },
+  { "How-to guides" = [
+    "how-to/index.md",
+    "how-to/map-keyword-arguments.md",
+    "how-to/choose-a-loop-strategy.md",
+    "how-to/avoid-recompiling.md",
+    "how-to/differentiate-a-while-loop.md",
+    "how-to/convert-at-the-jit-boundary.md",
+    "how-to/write-a-masked-loss.md",
+    "how-to/vary-things-across-epochs.md",
+    "how-to/freeze-part-of-a-model.md",
+    "how-to/pass-an-optimizer.md",
+    "how-to/train-in-several-calls.md",
+    "how-to/run-a-trainer-under-jit.md",
+    "how-to/show-a-progress-bar.md",
+    "how-to/raise-an-error-in-jitted-code.md",
+  ] },
+  { "Explanation" = [
+    "explanation/index.md",
+    "explanation/loop-strategies.md",
+    "explanation/filter-jit-cache.md",
+    "explanation/bounded-while-loop.md",
+    "explanation/padding-and-masks.md",
+  ] },
+  { "Reference" = [
+    "reference/index.md",
+    "reference/api.md",
+    "reference/errors.md",
+    "reference/glossary.md",
+  ] },
+  { "Changelog" = "https://github.com/GalacticDynamics/jaxmore/releases" },
+]
+
+[project.validation]
+invalid_link_anchors = "error"
+invalid_links        = "error"
+
+[project.theme]
+favicon = "_static/favicon.svg"
+features = [
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "search.highlight",
+]
+language = "en"
+logo = "_static/favicon.svg"
+
+[[project.theme.palette]]
+media       = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media       = "(prefers-color-scheme: light)"
+scheme      = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media       = "(prefers-color-scheme: dark)"
+scheme      = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+admonition                             = {}
+attr_list                              = {}
+def_list                               = {}
+md_in_html                             = {}
+pymdownx.details                       = {}
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite                  = {}
+pymdownx.superfences                   = {}
+pymdownx.tabbed.alternate_style        = true
+tables                                 = {}
+toc.permalink                          = true
+
+# Run the ```python exec="1"``` blocks while building, so the output on a page is
+# what the current code prints.
+[project.plugins.markdown-exec]
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style            = "numpy"
+heading_level              = 3
+members_order              = "source"
+separate_signature         = true
+show_root_full_path        = false
+show_root_heading          = true
+show_signature_annotations = true
+show_source                = false
