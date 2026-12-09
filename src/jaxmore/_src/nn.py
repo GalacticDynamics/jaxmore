@@ -665,10 +665,10 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
             ``epoch_offset``. Default: None, which passes nothing.
         epoch_keys : {"split", "fold_in"}, optional
             How each epoch's key derives from ``key``. ``"split"`` (default)
-            uses ``jr.split(key, num_epochs)[i]``, which depends on
-            ``num_epochs``. ``"fold_in"`` uses ``jr.fold_in(key, epoch_idx)``
-            with the global index, so it does not depend on how the epochs are
-            split across calls.
+            uses ``jr.split(key, num_epochs)[i]`` with the local index ``i``,
+            so every call starts again from the same keys. ``"fold_in"`` uses
+            ``jr.fold_in(key, epoch_idx)`` with the global index, so the keys
+            do not depend on how the epochs are split across calls.
 
         Returns
         -------
@@ -714,7 +714,7 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
 
         Subclasses may override two optional per-epoch hooks, both of which
         receive ``epoch_idx`` (a traced scalar), ``num_epochs`` (a static int),
-        and ``epoch_key``:
+        and ``epoch_key``, plus ``total_epochs`` when `run` is given one:
 
         - `prepare_data_args(carry, data_args, ...) -> tuple[Any, ...]`:
           transform or augment the *data* before batching, e.g. resampling
@@ -731,9 +731,11 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
         With ``jit=True``, a call hits the compile cache only when every
         non-array part compares equal to an earlier call: `make_step`,
         `loss_agg_fn`, the other trainer fields, the non-array leaves of the
-        carry, ``step_kw``, ``num_epochs`` and ``batch_size``. Functions compare
-        by identity, so pass a module-level function or an `equinox.Partial`,
-        not a `functools.partial` or a lambda built on every call. Otherwise
+        carry, ``step_kw``, ``num_epochs``, ``batch_size``, ``epoch_keys``,
+        and ``epoch_offset`` and ``total_epochs`` when they are Python ints.
+        Functions compare by identity, so pass a module-level function or an
+        `equinox.Partial`, not a `functools.partial` or a lambda built on every
+        call. Otherwise
         each call compiles again, as it would with ``jit=False``. Values read
         from such parts are compiled in: if a config object that compares by
         identity changes between calls, a cache hit still uses the old values.

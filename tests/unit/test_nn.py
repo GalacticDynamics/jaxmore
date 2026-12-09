@@ -740,6 +740,21 @@ class _ResumableTrainer(_TrivialTrainer):
         frac = jnp.clip(epoch_idx / jnp.maximum(total_epochs - 1, 1), 0.0, 1.0)
         return {"lam": frac, "epoch_idx": epoch_idx}
 
+    def prepare_data_args(
+        self,
+        carry: Any,
+        data_args: tuple,
+        /,
+        *,
+        epoch_idx: Array,
+        num_epochs: int,
+        epoch_key: Array,
+        total_epochs: Array,
+    ) -> tuple:
+        del carry, num_epochs, epoch_key
+        (x,) = data_args
+        return (x * (1.0 + epoch_idx / total_epochs),)
+
 
 def _resumable_step(
     carry: Any, batch_inputs: tuple, *, lam: Array, epoch_idx: Array
@@ -818,19 +833,28 @@ def _recording_step(
 
 
 @pytest.mark.parametrize("jit", [True, False])
-def test_run_defaults_keep_split_keys_and_local_indices(*, jit: bool) -> None:
-    """By default epoch keys are ``jr.split(key, n)`` and indices are ``arange(n)``.
+def test_run_default_keys_split_by_local_index(*, jit: bool) -> None:
+    """By default epoch keys are ``jr.split(key, n)``, by local index.
 
-    The hook also uses the old signature, without ``total_epochs``.
+    An offset shifts ``epoch_idx`` but not the default keys. (At offset 0,
+    ``jr.split(key, n)[i]`` equals ``jr.fold_in(key, i)`` on current JAX, so the
+    offset is what tells the two modes apart.) The hook uses the old signature,
+    without ``total_epochs``.
     """
-    n, key = 4, jr.key(5)
+    n, key, offset = 4, jr.key(5), 10
     trainer = _RecordingTrainer(make_step=_recording_step, loss_agg_fn=masked_mean)
     carry, epoch_data = trainer.init(key=jr.key(0), X=jnp.arange(4.0))
     _, losses = trainer.run(
-        carry, epoch_data, num_epochs=n, batch_size=2, key=key, jit=jit
+        carry,
+        epoch_data,
+        num_epochs=n,
+        batch_size=2,
+        key=key,
+        jit=jit,
+        epoch_offset=offset,
     )
     keys = jr.split(key, n)
-    expected = jnp.sum(jr.key_data(keys), axis=-1) * 100 + jnp.arange(n)
+    expected = jnp.sum(jr.key_data(keys), axis=-1) * 100 + offset + jnp.arange(n)
     np.testing.assert_array_equal(losses, expected.astype(float))
 
 
