@@ -763,7 +763,13 @@ def _resumable_step(
 
 
 def _resumable_run(
-    carry: Any, data: Any, num_epochs: int, *, jit: bool, start: Any = 0
+    carry: Any,
+    data: Any,
+    num_epochs: int,
+    *,
+    jit: bool,
+    start: Any = 0,
+    impl: str = "threefry2x32",
 ) -> tuple[Any, Array]:
     trainer = _ResumableTrainer(make_step=_resumable_step, loss_agg_fn=masked_mean)
     return trainer.run(
@@ -771,7 +777,7 @@ def _resumable_run(
         data,
         num_epochs=num_epochs,
         batch_size=2,
-        key=jr.key(3),
+        key=jr.key(3, impl=impl),
         window=EpochWindow(start, _TOTAL),
         jit=jit,
     )
@@ -806,6 +812,20 @@ def test_run_in_chunks_matches_one_run(mode: str) -> None:
     np.testing.assert_array_equal(jr.key_data(end_carry[1]), jr.key_data(full_carry[1]))
     np.testing.assert_array_equal(end_carry[2], full_carry[2])
     np.testing.assert_allclose(full_carry[2], jnp.linspace(0.0, 1.0, _TOTAL))
+
+
+@pytest.mark.parametrize("impl", ["rbg", "unsafe_rbg"])
+def test_run_in_chunks_matches_one_run_other_key_impls(impl: str) -> None:
+    """Regression: batched and unbatched `fold_in` differ for "unsafe_rbg"."""
+    trainer = _ResumableTrainer(make_step=_resumable_step, loss_agg_fn=masked_mean)
+    carry0, data = trainer.init(key=jr.key(0), X=jnp.arange(5.0))
+    full_carry, full_losses = _resumable_run(carry0, data, _TOTAL, jit=False, impl=impl)
+    mid_carry, losses1 = _resumable_run(carry0, data, 3, jit=False, impl=impl)
+    end_carry, losses2 = _resumable_run(
+        mid_carry, data, _TOTAL - 3, jit=False, start=3, impl=impl
+    )
+    np.testing.assert_array_equal(jnp.concatenate([losses1, losses2]), full_losses)
+    np.testing.assert_array_equal(end_carry[0], full_carry[0])
 
 
 class _RecordingTrainer(_TrivialTrainer):

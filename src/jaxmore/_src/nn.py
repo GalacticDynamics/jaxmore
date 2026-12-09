@@ -16,7 +16,7 @@ from typing import Any, Generic, NamedTuple, SupportsIndex, TypeAlias, TypeVar
 
 import jax.numpy as jnp
 import jax.random as jr
-from jax import lax, vmap
+from jax import lax
 from jaxtyping import Array, ArrayLike, Bool, Integer, PRNGKeyArray, Real, Shaped
 
 from .filter_jit import filter_jit
@@ -262,6 +262,9 @@ class EpochWindow(NamedTuple):
       depend on how the epochs are split across calls;
     - if ``total`` is set, the hooks also get it as the keyword
       ``total_epochs``.
+
+    ``num_epochs`` is still the length of one call, so a hook whose schedule
+    should span the calls must use ``total_epochs``, not ``num_epochs``.
 
     It is a NamedTuple, so it is a pytree. Under ``run(jit=True)`` its array
     fields are traced and its Python-int fields are static. Under an outer
@@ -935,7 +938,9 @@ def _train_loop(
         # Keys and indices depend only on the global epoch index, so a run in
         # pieces matches one run.
         epoch_offset = window.start
-        keys = vmap(functools.partial(jr.fold_in, key))(epoch_offset + local_indices)
+        # `lax.map`, not `vmap`: a batched `fold_in` is not the same as an
+        # unbatched one for every key impl (e.g. "unsafe_rbg").
+        keys = lax.map(functools.partial(jr.fold_in, key), epoch_offset + local_indices)
         # Only pass `total_epochs` to the hooks when asked, so overrides with
         # the older signature keep working.
         hook_kw = {} if window.total is None else {"total_epochs": window.total}
