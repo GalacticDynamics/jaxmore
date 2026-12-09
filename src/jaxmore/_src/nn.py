@@ -489,8 +489,8 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
             RNG key for this epoch.
         total_epochs : int | Array | None
             The ``total_epochs`` given to `run`, possibly traced. It is passed
-            only when `run` gets one, so overrides that don't take it keep
-            working.
+            only when `run` gets one, so an override without this parameter
+            works as long as `run` is called without ``total_epochs``.
 
         Returns
         -------
@@ -552,9 +552,10 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
             RNG key for this epoch.
         total_epochs : int | Array | None
             The ``total_epochs`` given to `run`, possibly traced. It is passed
-            only when `run` gets one, so overrides that don't take it keep
-            working. Use it with ``epoch_idx`` for a schedule that spans
-            several `run` calls (see `run`).
+            only when `run` gets one, so an override without this parameter
+            works as long as `run` is called without ``total_epochs``. Use it
+            with ``epoch_idx`` for a schedule that spans several `run` calls
+            (see `run`).
 
         Returns
         -------

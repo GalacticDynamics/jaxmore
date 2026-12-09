@@ -632,6 +632,13 @@ Keys returned by the hook take precedence over the static `step_kw` passed to
 `run()`. The returned values may be traced arrays — the batch scan closes over
 them, so they reach `make_step` as ordinary runtime values.
 
+This ramp restarts on every `run()` call. To train in several calls and get the
+same result as one call, pass `epoch_offset` (the number of epochs already
+done), `total_epochs` (the planned total) and `epoch_keys="fold_in"`, and thread
+the carry. The hooks then get the global `epoch_idx` and a `total_epochs`
+keyword, and the schedule should use `total_epochs` in place of `num_epochs`.
+The `run()` docstring has an example.
+
 ##### Resampling data each epoch — `prepare_data_args`
 
 Draw fresh random "negatives" every epoch, batched alongside the real samples:
