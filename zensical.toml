@@ -31,6 +31,10 @@ nav = [
     "how-to/vary-things-across-epochs.md",
     "how-to/freeze-part-of-a-model.md",
     "how-to/pass-an-optimizer.md",
+    "how-to/train-in-several-calls.md",
+    "how-to/run-a-trainer-under-jit.md",
+    "how-to/show-a-progress-bar.md",
+    "how-to/raise-an-error-in-jitted-code.md",
   ] },
   { "Explanation" = [
     "explanation/index.md",
@@ -43,7 +47,9 @@ nav = [
     "reference/index.md",
     "reference/api.md",
     "reference/errors.md",
+    "reference/glossary.md",
   ] },
+  { "Changelog" = "https://github.com/GalacticDynamics/jaxmore/releases" },
 ]
 
 [project.validation]

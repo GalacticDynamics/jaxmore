@@ -19,6 +19,15 @@ have.
 pip install jaxmore
 ```
 
+![Kepler's equation solved for three eccentricities with vmap, and its derivative from jax.grad through a bounded while loop, matching the closed form.](_static/kepler-light.svg#only-light)
+![Kepler's equation solved for three eccentricities with vmap, and its derivative from jax.grad through a bounded while loop, matching the closed form.](_static/kepler-dark.svg#only-dark)
+
+_Kepler's equation, solved inside `bounded_while_loop`, mapped with `vmap` and
+differentiated with `jax.grad`. The dots are the closed form. The code is in the
+[Quick start](start/quickstart.md), and
+[`make_figures.py`](https://github.com/GalacticDynamics/jaxmore/blob/main/docs/_static/make_figures.py)
+draws the figure._
+
 ## Quick examples
 
 Each example runs when the docs are built, so the output is what the current

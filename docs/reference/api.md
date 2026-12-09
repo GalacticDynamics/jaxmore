@@ -41,4 +41,6 @@ Tags for `jaxmore.loop`. None of them can be instantiated.
 
 ::: jaxmore.nn.shuffle_and_batch
 
+::: jaxmore.nn.EpochWindow
+
 ::: jaxmore.nn.AbstractScanNNTrainer

@@ -160,6 +160,16 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"docs/_static/*.py" = [
+  "ANN",    # Scripts that draw the figures, not library code
+  "D103",
+  "INP001",
+  "N803",   # Kepler's E, M and e
+  "N806",
+  "N816",
+  "RUF001",
+  "T20",
+]
 "noxfile.py" = ["T20"]
 "tests/**" = [
   "ANN",

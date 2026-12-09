@@ -7,12 +7,9 @@ the [how-to guides](../how-to/index.md); if you are new, start with a
 - [API reference](api.md): every public function and class, from the docstrings.
 - [Errors and warnings](errors.md): the exact text of each error jaxmore raises,
   with its cause and fix.
+- [Glossary](glossary.md): the words jaxmore uses, such as _carry_, _static
+  leaf_ and _core dimension_.
 
-## Not yet written
-
-- A glossary of terms: _carry_, _static leaf_, _core dimension_, _batch
-  dimension_.
-- A page of the named constants and defaults. Per-argument defaults are in the
-  signatures in the [API reference](api.md).
-- A changelog page. Release notes are on the
-  [GitHub releases page](https://github.com/GalacticDynamics/jaxmore/releases).
+Per-argument defaults are in the signatures in the [API reference](api.md), and
+release notes are on the
+[GitHub releases page](https://github.com/GalacticDynamics/jaxmore/releases).

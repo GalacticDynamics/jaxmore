@@ -14,6 +14,7 @@ do. If you have never used jaxmore, start with a
 - [How to avoid recompiling a `filter_jit` function](avoid-recompiling.md)
 - [How to differentiate through a while loop](differentiate-a-while-loop.md)
 - [How to convert between objects and arrays at a jit boundary](convert-at-the-jit-boundary.md)
+- [How to raise an error from jitted code with `error_if`](raise-an-error-in-jitted-code.md)
 
 ## Training with `jaxmore.nn`
 
@@ -23,11 +24,6 @@ These need `equinox` and `optax`.
 - [How to vary things across epochs](vary-things-across-epochs.md)
 - [How to freeze part of a model](freeze-part-of-a-model.md)
 - [How to pass an optimizer to `make_step`](pass-an-optimizer.md)
-
-## Not yet written
-
-- How to raise an error from jitted code with `error_if`. Its examples are in
-  the [reference](../reference/api.md).
-- How to show a progress bar with `show_pbar=True`, which needs the `tqdm`
-  extra.
-- How to run a trainer under `jit=True` and keep its compile cache.
+- [How to train in several calls with `EpochWindow`](train-in-several-calls.md)
+- [How to run a trainer under `jit=True` and keep its compile cache](run-a-trainer-under-jit.md)
+- [How to show a progress bar while training](show-a-progress-bar.md)
