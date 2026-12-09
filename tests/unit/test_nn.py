@@ -732,17 +732,9 @@ class _ResumableTrainer(_TrivialTrainer):
         carry = (jnp.asarray(1.0), jr.fold_in(key, 1), jnp.full(_TOTAL, -1.0))
         return carry, (jnp.arange(len(X)) < len(X) - 1, (X,))
 
-    def prepare_step_kw(
-        self,
-        /,
-        *,
-        epoch_idx: Array,
-        num_epochs: int,
-        epoch_key: Array,
-        total_epochs: Array,
-    ) -> dict[str, Any]:
-        del num_epochs, epoch_key
-        frac = jnp.clip(epoch_idx / jnp.maximum(total_epochs - 1, 1), 0.0, 1.0)
+    def prepare_step_kw(self, /, *, epoch_idx: Array, **kw: Any) -> dict[str, Any]:
+        total = kw["total_epochs"]
+        frac = jnp.clip(epoch_idx / jnp.maximum(total - 1, 1), 0.0, 1.0)
         return {"lam": frac, "epoch_idx": epoch_idx}
 
     def prepare_data_args(
@@ -752,13 +744,11 @@ class _ResumableTrainer(_TrivialTrainer):
         /,
         *,
         epoch_idx: Array,
-        num_epochs: int,
-        epoch_key: Array,
-        total_epochs: Array,
+        **kw: Any,
     ) -> tuple:
-        del carry, num_epochs, epoch_key
+        del carry
         (x,) = data_args
-        return (x * (1.0 + epoch_idx / total_epochs),)
+        return (x * (1.0 + epoch_idx / kw["total_epochs"]),)
 
 
 def _resumable_step(

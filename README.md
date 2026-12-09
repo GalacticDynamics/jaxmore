@@ -636,10 +636,10 @@ This ramp restarts on every `run()` call. To train in several calls and get the
 same result as one call, thread the carry and pass
 `window=EpochWindow(start, total)`, where `start` is the number of epochs
 already done and `total` the planned total. The hooks then get the global
-`epoch_idx` and a `total_epochs` keyword, so the schedule should divide by
-`total_epochs - 1` rather than `num_epochs - 1`. If `total_epochs` may be
-traced, use `jnp.maximum` rather than a Python `if`. The `run()` docstring has
-an example.
+`epoch_idx`, and, since `total` is set, a `total_epochs` keyword. Take it
+through `**kw` and divide by `total_epochs - 1` rather than `num_epochs - 1`. If
+`total_epochs` may be traced, use `jnp.maximum` rather than a Python `if`. The
+`run()` docstring has an example.
 
 ##### Resampling data each epoch — `prepare_data_args`
 

@@ -263,8 +263,9 @@ class EpochWindow(NamedTuple):
     - if ``total`` is set, the hooks also get it as the keyword
       ``total_epochs``.
 
-    It is a NamedTuple, so it is a pytree: array fields are traced under
-    `jax.jit` and ``run(jit=True)``, and Python ints are static.
+    It is a NamedTuple, so it is a pytree. Under ``run(jit=True)`` its array
+    fields are traced and its Python-int fields are static. Under an outer
+    `jax.jit`, a window passed in as an argument is traced in full.
 
     Attributes
     ----------
@@ -274,7 +275,7 @@ class EpochWindow(NamedTuple):
     total : int | Array | None
         Planned number of epochs across all calls, possibly traced. Default:
         None, in which case the hooks get no ``total_epochs``. A hook that
-        takes ``total_epochs`` as a required argument needs it set.
+        reads ``kw["total_epochs"]`` needs it set.
 
     Examples
     --------
@@ -493,7 +494,6 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
         epoch_idx: IntSz0,
         num_epochs: int,
         epoch_key: PRNGKeyArray,
-        total_epochs: int | IntSz0 | None = None,
     ) -> tuple[Any, ...]:
         r"""Prepare per-epoch *data* before batching.
 
@@ -506,6 +506,11 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
         *scalar* hyperparameter across epochs, use `prepare_step_kw` instead.
 
         The default implementation is a no-op that returns `data_args` unchanged.
+
+        With ``run(window=EpochWindow(start, total))`` and ``total`` set, the
+        hook is also called with the keyword ``total_epochs``, possibly traced.
+        To use it, take ``**kw`` and read ``kw["total_epochs"]``; that keeps the
+        override's signature compatible with this one for type checkers.
 
         With ``run(jit=True)``, `data_args` holds traced arrays,
         so use `jax.numpy`, not NumPy or Python control flow on their values.
@@ -525,10 +530,6 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
             is safe to use in Python-level arithmetic and control flow.
         epoch_key : PRNGKeyArray
             RNG key for this epoch.
-        total_epochs : int | Array | None
-            The ``total`` of the `EpochWindow` given to `run`, possibly
-            traced. It is passed only when that is set, so an override without
-            this parameter works as long as ``total`` is not set.
 
         Returns
         -------
@@ -549,7 +550,7 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
                     return (positives, negatives)
 
         """
-        _ = (carry, epoch_idx, num_epochs, epoch_key, total_epochs)
+        _ = (carry, epoch_idx, num_epochs, epoch_key)
         return data_args
 
     def prepare_step_kw(
@@ -559,7 +560,6 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
         epoch_idx: IntSz0,
         num_epochs: int,
         epoch_key: PRNGKeyArray,
-        total_epochs: int | IntSz0 | None = None,
     ) -> Mapping[str, Any]:
         r"""Prepare per-epoch *keyword arguments* for `make_step`.
 
@@ -577,6 +577,13 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
 
         The default implementation returns an empty mapping.
 
+        With ``run(window=EpochWindow(start, total))`` and ``total`` set, the
+        hook is also called with the keyword ``total_epochs``, possibly traced.
+        To use it, take ``**kw`` and read ``kw["total_epochs"]``; that keeps the
+        override's signature compatible with this one for type checkers.
+        Use it with ``epoch_idx`` for a schedule that spans several `run` calls
+        (see `run`).
+
         Parameters
         ----------
         epoch_idx : Array
@@ -588,12 +595,6 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
             ``num_epochs - 1`` and similar are ordinary Python arithmetic.
         epoch_key : PRNGKeyArray
             RNG key for this epoch.
-        total_epochs : int | Array | None
-            The ``total`` of the `EpochWindow` given to `run`, possibly
-            traced. It is passed only when that is set, so an override without
-            this parameter works as long as ``total`` is not set. Use it
-            with ``epoch_idx`` for a schedule that spans several `run` calls
-            (see `run`).
 
         Returns
         -------
@@ -615,7 +616,7 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
             def make_step(carry, batch_inputs, *, lam): ...
 
         """
-        _ = (epoch_idx, num_epochs, epoch_key, total_epochs)
+        _ = (epoch_idx, num_epochs, epoch_key)
         return {}
 
     def run(
@@ -868,8 +869,9 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
 
         .. code-block:: python
 
-            def prepare_step_kw(self, /, *, epoch_idx, total_epochs, **kw):
-                frac = jnp.clip(epoch_idx / jnp.maximum(total_epochs - 1, 1), 0, 1)
+            def prepare_step_kw(self, /, *, epoch_idx, **kw):
+                total = kw["total_epochs"]
+                frac = jnp.clip(epoch_idx / jnp.maximum(total - 1, 1), 0, 1)
                 return {"lam": lam_min + (lam_max - lam_min) * frac}
 
         """
