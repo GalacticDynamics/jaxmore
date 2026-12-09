@@ -632,6 +632,15 @@ Keys returned by the hook take precedence over the static `step_kw` passed to
 `run()`. The returned values may be traced arrays — the batch scan closes over
 them, so they reach `make_step` as ordinary runtime values.
 
+This ramp restarts on every `run()` call. To train in several calls and get the
+same result as one call, thread the carry and pass
+`window=EpochWindow(start, total)`, where `start` is the number of epochs
+already done and `total` the planned total. The hooks then get the global
+`epoch_idx`, and, since `total` is set, a `total_epochs` keyword. Take it
+through `**kw` and divide by `total_epochs - 1` rather than `num_epochs - 1`. If
+`total_epochs` may be traced, use `jnp.maximum` rather than a Python `if`. The
+`run()` docstring has an example.
+
 ##### Resampling data each epoch — `prepare_data_args`
 
 Draw fresh random "negatives" every epoch, batched alongside the real samples:

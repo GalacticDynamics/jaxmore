@@ -14,7 +14,12 @@ import numpy as np
 import pytest
 from jaxtyping import Array, TypeCheckError
 
-from jaxmore.nn import AbstractScanNNTrainer, masked_mean, shuffle_and_batch
+from jaxmore.nn import (
+    AbstractScanNNTrainer,
+    EpochWindow,
+    masked_mean,
+    shuffle_and_batch,
+)
 
 CountCompiles = Callable[[], AbstractContextManager[list[int]]]
 
@@ -711,3 +716,157 @@ def test_run_with_an_unsortable_dict_field(*, jit: bool) -> None:
     trainer = _DictFieldTrainer(_sum_step, masked_mean, {1: 1.0, "b": 2.0})
     baseline = _run(_TrivialTrainer(make_step=_sum_step, loss_agg_fn=masked_mean))
     assert jnp.allclose(_run(trainer, jit=jit), baseline)
+
+
+# ============================================================================
+# AbstractScanNNTrainer -- resumable epochs
+# ============================================================================
+
+_TOTAL = 7
+
+
+class _ResumableTrainer(_TrivialTrainer):
+    """Carry ``(w, key, lams)``; a ramp schedule over the planned total."""
+
+    def init(self, *, key: Array, X: Array) -> tuple[tuple, tuple]:
+        carry = (jnp.asarray(1.0), jr.fold_in(key, 1), jnp.full(_TOTAL, -1.0))
+        return carry, (jnp.arange(len(X)) < len(X) - 1, (X,))
+
+    def prepare_step_kw(self, /, *, epoch_idx: Array, **kw: Any) -> dict[str, Any]:
+        total = kw["total_epochs"]
+        frac = jnp.clip(epoch_idx / jnp.maximum(total - 1, 1), 0.0, 1.0)
+        return {"lam": frac, "epoch_idx": epoch_idx}
+
+    def prepare_data_args(
+        self,
+        carry: Any,
+        data_args: tuple,
+        /,
+        *,
+        epoch_idx: Array,
+        **kw: Any,
+    ) -> tuple:
+        del carry
+        (x,) = data_args
+        return (x * (1.0 + epoch_idx / kw["total_epochs"]),)
+
+
+def _resumable_step(
+    carry: Any, batch_inputs: tuple, *, lam: Array, epoch_idx: Array
+) -> tuple[Array, Any]:
+    """Order-dependent update that uses the carry's own key."""
+    w, key, lams = carry
+    key, sub = jr.split(key)
+    batch_mask, (x,) = batch_inputs
+    w = 0.9 * w + lam * masked_mean(x, batch_mask) + 0.1 * jr.normal(sub)
+    return w, (w, key, lams.at[epoch_idx].set(lam))
+
+
+def _resumable_run(
+    carry: Any,
+    data: Any,
+    num_epochs: int,
+    *,
+    jit: bool,
+    start: Any = 0,
+    impl: str = "threefry2x32",
+) -> tuple[Any, Array]:
+    trainer = _ResumableTrainer(make_step=_resumable_step, loss_agg_fn=masked_mean)
+    return trainer.run(
+        carry,
+        data,
+        num_epochs=num_epochs,
+        batch_size=2,
+        key=jr.key(3, impl=impl),
+        window=EpochWindow(start, _TOTAL),
+        jit=jit,
+    )
+
+
+@pytest.mark.parametrize("mode", ["eager", "run_jit", "outer_jax_jit"])
+def test_run_in_chunks_matches_one_run(mode: str) -> None:
+    """``run(n1)`` then ``run(n2)`` from ``start=n1`` equals ``run(n1 + n2)``."""
+    n1, n2 = 3, _TOTAL - 3
+    trainer = _ResumableTrainer(make_step=_resumable_step, loss_agg_fn=masked_mean)
+    carry0, data = trainer.init(key=jr.key(0), X=jnp.arange(5.0))
+    jit = mode == "run_jit"
+
+    full_carry, full_losses = _resumable_run(carry0, data, _TOTAL, jit=jit)
+
+    if mode == "outer_jax_jit":
+        # The start is a tracer here, as it is when read from a State.
+        second = jax.jit(
+            lambda c, off: _resumable_run(c, data, n2, jit=False, start=off)
+        )
+    else:
+
+        def second(c: Any, off: Array) -> tuple[Any, Array]:
+            return _resumable_run(c, data, n2, jit=jit, start=off)
+
+    mid_carry, losses1 = _resumable_run(carry0, data, n1, jit=jit)
+    end_carry, losses2 = second(mid_carry, jnp.asarray(n1))
+
+    np.testing.assert_array_equal(jnp.concatenate([losses1, losses2]), full_losses)
+    # Final parameters, the carry's own key, and every schedule value.
+    np.testing.assert_array_equal(end_carry[0], full_carry[0])
+    np.testing.assert_array_equal(jr.key_data(end_carry[1]), jr.key_data(full_carry[1]))
+    np.testing.assert_array_equal(end_carry[2], full_carry[2])
+    np.testing.assert_allclose(full_carry[2], jnp.linspace(0.0, 1.0, _TOTAL))
+
+
+@pytest.mark.parametrize("impl", ["rbg", "unsafe_rbg"])
+def test_run_in_chunks_matches_one_run_other_key_impls(impl: str) -> None:
+    """Regression: batched and unbatched `fold_in` differ for "unsafe_rbg"."""
+    trainer = _ResumableTrainer(make_step=_resumable_step, loss_agg_fn=masked_mean)
+    carry0, data = trainer.init(key=jr.key(0), X=jnp.arange(5.0))
+    full_carry, full_losses = _resumable_run(carry0, data, _TOTAL, jit=False, impl=impl)
+    mid_carry, losses1 = _resumable_run(carry0, data, 3, jit=False, impl=impl)
+    end_carry, losses2 = _resumable_run(
+        mid_carry, data, _TOTAL - 3, jit=False, start=3, impl=impl
+    )
+    np.testing.assert_array_equal(jnp.concatenate([losses1, losses2]), full_losses)
+    np.testing.assert_array_equal(end_carry[0], full_carry[0])
+
+
+class _RecordingTrainer(_TrivialTrainer):
+    """Emits each epoch's index and key data through `make_step`'s loss."""
+
+    def prepare_step_kw(
+        self, /, *, epoch_idx: Array, num_epochs: int, epoch_key: Array
+    ) -> dict[str, Any]:
+        del num_epochs
+        return {"rec": jnp.sum(jr.key_data(epoch_key)) * 100 + epoch_idx}
+
+
+def _recording_step(
+    carry: Any, batch_inputs: tuple, *, rec: Array
+) -> tuple[Array, Any]:
+    del batch_inputs
+    return jnp.asarray(rec, dtype=float), carry
+
+
+@pytest.mark.parametrize("jit", [True, False])
+@pytest.mark.parametrize("start", [None, 10])
+def test_run_epoch_keys_and_indices(*, jit: bool, start: int | None) -> None:
+    """Epoch keys and indices, without and with an `EpochWindow`.
+
+    With no window (the default, as before this option existed) the keys are
+    ``jr.split(key, n)`` and the indices ``arange(n)``. With a window they are
+    ``jr.fold_in(key, start + i)`` and ``start + arange(n)``. The hook uses the
+    old signature, so a window without ``total`` must not pass ``total_epochs``.
+    """
+    n, key = 4, jr.key(5)
+    trainer = _RecordingTrainer(make_step=_recording_step, loss_agg_fn=masked_mean)
+    carry, epoch_data = trainer.init(key=jr.key(0), X=jnp.arange(4.0))
+    window = None if start is None else EpochWindow(start)
+    _, losses = trainer.run(
+        carry, epoch_data, num_epochs=n, batch_size=2, key=key, jit=jit, window=window
+    )
+    if start is None:
+        idx, keys = jnp.arange(n), jr.split(key, n)
+    else:
+        idx = start + jnp.arange(n)
+        keys = jnp.stack([jr.key_data(jr.fold_in(key, int(i))) for i in idx])
+        keys = jr.wrap_key_data(keys)
+    expected = jnp.sum(jr.key_data(keys), axis=-1) * 100 + idx
+    np.testing.assert_array_equal(losses, expected.astype(float))

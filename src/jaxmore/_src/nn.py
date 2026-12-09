@@ -3,14 +3,16 @@
 Neural network training utilities for JAX.
 """
 
-__all__ = ("AbstractScanNNTrainer", "masked_mean", "shuffle_and_batch")
+# pylint: disable=too-many-lines
+
+__all__ = ("AbstractScanNNTrainer", "EpochWindow", "masked_mean", "shuffle_and_batch")
 
 import abc
 import functools
 import operator
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Generic, SupportsIndex, TypeAlias, TypeVar
+from typing import Any, Generic, NamedTuple, SupportsIndex, TypeAlias, TypeVar
 
 import jax.numpy as jnp
 import jax.random as jr
@@ -248,6 +250,48 @@ def shuffle_and_batch(
     return combined_mask, batched_args
 
 
+class EpochWindow(NamedTuple):
+    r"""Where an `AbstractScanNNTrainer.run` call sits in a longer training.
+
+    Pass one as ``run(..., window=EpochWindow(start, total))`` to train in
+    several calls that together give the same result as one call. With a
+    window, `run` changes three things:
+
+    - the hooks get the global ``epoch_idx = start + arange(num_epochs)``;
+    - each epoch's key is ``jr.fold_in(key, epoch_idx)``, so it does not
+      depend on how the epochs are split across calls;
+    - if ``total`` is set, the hooks also get it as the keyword
+      ``total_epochs``.
+
+    ``num_epochs`` is still the length of one call, so a hook whose schedule
+    should span the calls must use ``total_epochs``, not ``num_epochs``.
+
+    It is a NamedTuple, so it is a pytree. Under ``run(jit=True)`` its array
+    fields are traced and its Python-int fields are static. Under an outer
+    `jax.jit`, a window passed in as an argument is traced in full.
+
+    Attributes
+    ----------
+    start : int | Array
+        Number of epochs already done, i.e. the global index of this call's
+        first epoch. May be a traced integer scalar. Default: 0.
+    total : int | Array | None
+        Planned number of epochs across all calls, possibly traced. Default:
+        None, in which case the hooks get no ``total_epochs``. A hook that
+        reads ``kw["total_epochs"]`` needs it set.
+
+    Examples
+    --------
+    >>> from jaxmore.nn import EpochWindow
+    >>> EpochWindow(start=100, total=300)
+    EpochWindow(start=100, total=300)
+
+    """
+
+    start: int | IntSz0 = 0
+    total: int | IntSz0 | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCMeta):
     r"""Base class for efficient neural network training with JAX scan.
@@ -466,6 +510,11 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
 
         The default implementation is a no-op that returns `data_args` unchanged.
 
+        With ``run(window=EpochWindow(start, total))`` and ``total`` set, the
+        hook is also called with the keyword ``total_epochs``, possibly traced.
+        To use it, take ``**kw`` and read ``kw["total_epochs"]``; that keeps the
+        override's signature compatible with this one for type checkers.
+
         With ``run(jit=True)``, `data_args` holds traced arrays,
         so use `jax.numpy`, not NumPy or Python control flow on their values.
 
@@ -476,10 +525,12 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
         data_args : tuple[Any, ...]
             Data arguments provided via `epoch_data`.
         epoch_idx : Array
-            Index of the current epoch, as a traced scalar in ``[0, num_epochs)``.
+            Index of the current epoch, as a traced scalar in
+            ``[0, num_epochs)``, or ``[start, start + num_epochs)`` when `run`
+            is given an `EpochWindow`.
         num_epochs : int
-            Total number of epochs. A static Python int, so it is safe to use in
-            Python-level arithmetic and control flow.
+            Number of epochs in this `run` call. A static Python int, so it
+            is safe to use in Python-level arithmetic and control flow.
         epoch_key : PRNGKeyArray
             RNG key for this epoch.
 
@@ -529,13 +580,22 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
 
         The default implementation returns an empty mapping.
 
+        With ``run(window=EpochWindow(start, total))`` and ``total`` set, the
+        hook is also called with the keyword ``total_epochs``, possibly traced.
+        To use it, take ``**kw`` and read ``kw["total_epochs"]``; that keeps the
+        override's signature compatible with this one for type checkers.
+        Use it with ``epoch_idx`` for a schedule that spans several `run` calls
+        (see `run`).
+
         Parameters
         ----------
         epoch_idx : Array
-            Index of the current epoch, as a traced scalar in ``[0, num_epochs)``.
+            Index of the current epoch, as a traced scalar in
+            ``[0, num_epochs)``, or ``[start, start + num_epochs)`` when `run`
+            is given an `EpochWindow`.
         num_epochs : int
-            Total number of epochs. A static Python int, so ``num_epochs - 1``
-            and similar are ordinary Python arithmetic.
+            Number of epochs in this `run` call. A static Python int, so
+            ``num_epochs - 1`` and similar are ordinary Python arithmetic.
         epoch_key : PRNGKeyArray
             RNG key for this epoch.
 
@@ -574,6 +634,7 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
         step_kw: Mapping[str, Any] | None = None,
         show_pbar: bool = False,
         jit: bool = False,
+        window: EpochWindow | None = None,
     ) -> tuple[CarryT, RealSzE]:
         r"""Run the training loop over epochs with efficient batching and scanning.
 
@@ -631,6 +692,15 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
             (e.g. ``x[: int(self.k)]`` or ``np.asarray(x)``); pass Python
             numbers for those, or leave ``jit`` off. If a non-array part can't
             be hashed or flattened, the loop runs eagerly, with no error.
+        window : EpochWindow | None, optional
+            Where this call sits in a longer training, for resuming. With a
+            window, the hooks get the global epoch index, epoch keys are
+            ``jr.fold_in(key, epoch_idx)``, and ``window.total`` reaches the
+            hooks as ``total_epochs``; see `EpochWindow`. Under ``jit=True``
+            its Python-int fields are part of the compile-cache key, so pass
+            JAX arrays to compile once for all windows. Default: None, which
+            uses ``epoch_idx = arange(num_epochs)`` and the keys
+            ``jr.split(key, num_epochs)``, so every call starts afresh.
 
         Returns
         -------
@@ -676,7 +746,7 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
 
         Subclasses may override two optional per-epoch hooks, both of which
         receive ``epoch_idx`` (a traced scalar), ``num_epochs`` (a static int),
-        and ``epoch_key``:
+        and ``epoch_key``, plus ``total_epochs`` when ``window.total`` is set:
 
         - `prepare_data_args(carry, data_args, ...) -> tuple[Any, ...]`:
           transform or augment the *data* before batching, e.g. resampling
@@ -693,12 +763,13 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
         With ``jit=True``, a call hits the compile cache only when every
         non-array part compares equal to an earlier call: `make_step`,
         `loss_agg_fn`, the other trainer fields, the non-array leaves of the
-        carry, ``step_kw``, ``num_epochs`` and ``batch_size``. Functions compare
-        by identity, so pass a module-level function or an `equinox.Partial`,
-        not a `functools.partial` or a lambda built on every call. Otherwise
-        each call compiles again, as it would with ``jit=False``. Values read
-        from such parts are compiled in: if a config object that compares by
-        identity changes between calls, a cache hit still uses the old values.
+        carry, ``step_kw``, ``num_epochs``, ``batch_size``, and the Python-int
+        fields of ``window``. Functions compare by identity, so pass a
+        module-level function or an `equinox.Partial`, not a `functools.partial`
+        or a lambda built on every call. Otherwise each call compiles again, as
+        it would with ``jit=False``. Values read from such parts are compiled
+        in: if a config object that compares by identity changes between calls,
+        a cache hit still uses the old values.
 
         The carry is packed and unpacked around each epoch to isolate the
         trainable parameters from static structure, enabling efficient scanning.
@@ -779,6 +850,33 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
         >>> bool(losses[-1] < losses[0]), bool(jnp.isfinite(losses).all())
         (True, True)
 
+        To train in pieces, thread the carry and pass an `EpochWindow` with
+        each piece's start. Two runs of 2 and 3 epochs then match one run of 5:
+
+        >>> from jaxmore.nn import EpochWindow
+        >>> kw = dict(batch_size=4, key=key)
+        >>> c5, l5 = trainer.run(
+        ...     carry, epoch_data, num_epochs=5, window=EpochWindow(0, 5), **kw
+        ... )
+        >>> c2, l2 = trainer.run(
+        ...     carry, epoch_data, num_epochs=2, window=EpochWindow(0, 5), **kw
+        ... )
+        >>> c3, l3 = trainer.run(
+        ...     c2, epoch_data, num_epochs=3, window=EpochWindow(2, 5), **kw
+        ... )
+        >>> bool(jnp.array_equal(jnp.concatenate([l2, l3]), l5))
+        True
+
+        A schedule that should span the pieces reads ``epoch_idx`` and
+        ``total_epochs`` in `prepare_step_kw`:
+
+        .. code-block:: python
+
+            def prepare_step_kw(self, /, *, epoch_idx, **kw):
+                total = kw["total_epochs"]
+                frac = jnp.clip(epoch_idx / jnp.maximum(total - 1, 1), 0, 1)
+                return {"lam": lam_min + (lam_max - lam_min) * frac}
+
         """
         kw: dict[str, Any] = {
             # `filter_jit` traces NumPy scalars, but these set shapes, so they
@@ -788,6 +886,7 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
             "key": key,
             "step_kw": {} if step_kw is None else step_kw,
             "show_pbar": bool(show_pbar),
+            "window": window,
         }
         if jit:
             # Pass the trainer's stored state, not the trainer, so that
@@ -821,6 +920,7 @@ def _train_loop(
     key: PRNGKeyArray,
     step_kw: Mapping[str, Any],
     show_pbar: bool,
+    window: EpochWindow | None = None,
 ) -> tuple[Any, RealSzE]:
     """Run `AbstractScanNNTrainer.run`'s loop; return the packed final carry."""
     # Unpack epoch data
@@ -829,8 +929,21 @@ def _train_loop(
     # Pack the initial carry to filter out non-JAX-compatible parts
     packed_carry, carry_static = trainer.pack_carry_state(initial_carry)
 
-    # Generate epoch-level random keys
-    epoch_keys = jr.split(key, num_epochs)
+    local_indices = jnp.arange(num_epochs)
+    if window is None:
+        epoch_offset: int | IntSz0 = 0
+        keys = jr.split(key, num_epochs)
+        hook_kw: dict[str, Any] = {}
+    else:
+        # Keys and indices depend only on the global epoch index, so a run in
+        # pieces matches one run.
+        epoch_offset = window.start
+        # `lax.map`, not `vmap`: a batched `fold_in` is not the same as an
+        # unbatched one for every key impl (e.g. "unsafe_rbg").
+        keys = lax.map(functools.partial(jr.fold_in, key), epoch_offset + local_indices)
+        # Only pass `total_epochs` to the hooks when asked, so overrides with
+        # the older signature keep working.
+        hook_kw = {} if window.total is None else {"total_epochs": window.total}
 
     cls = type(trainer)
 
@@ -848,7 +961,8 @@ def _train_loop(
         packed_carry: PackedCarry, epoch_input: tuple[IntSz0, PRNGKeyArray]
     ) -> tuple[PackedCarry, RealSz0]:
         """Run one epoch: shuffle, batch, then scan over batches."""
-        epoch_idx, epoch_key = epoch_input
+        local_idx, epoch_key = epoch_input
+        epoch_idx = epoch_offset + local_idx
 
         if hooks_data_args:
             # Temporarily unpack carry for prepare_data_args, then repack
@@ -860,6 +974,7 @@ def _train_loop(
                 epoch_idx=epoch_idx,
                 num_epochs=num_epochs,
                 epoch_key=epoch_key,
+                **hook_kw,
             )
             packed_carry, _ = trainer.pack_carry_state(carry)
         else:
@@ -877,6 +992,7 @@ def _train_loop(
                     epoch_idx=epoch_idx,
                     num_epochs=num_epochs,
                     epoch_key=epoch_key,
+                    **hook_kw,
                 ),
             }
 
@@ -956,9 +1072,8 @@ def _train_loop(
         )(epoch_scan_fn)
 
     # Run scan over epochs. `jax_tqdm.scan_tqdm` requires the scanned `xs` to
-    # carry the epoch index as its first element, hence `epoch_indices`.
-    epoch_indices = jnp.arange(num_epochs)
-    epoch_inputs = (epoch_indices, epoch_keys)
+    # carry the *local* epoch index (0, 1, ...) as its first element.
+    epoch_inputs = (local_indices, keys)
     packed_final_carry, epoch_losses = lax.scan(scan_fn, packed_carry, epoch_inputs)
 
     # `run` unpacks the final carry, outside any jit.
