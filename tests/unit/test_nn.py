@@ -837,6 +837,16 @@ def test_run_defaults_keep_split_keys_and_local_indices(*, jit: bool) -> None:
 def test_run_rejects_unknown_epoch_keys() -> None:
     """A typo in ``epoch_keys`` fails rather than silently using "split"."""
     trainer = _TrivialTrainer(make_step=_sum_step, loss_agg_fn=masked_mean)
-    # The test suite's runtime type checker catches it before `run`'s own check.
-    with pytest.raises((ValueError, TypeCheckError), match="epoch_keys"):
-        _run(trainer, epoch_keys="bogus")
+    carry, epoch_data = trainer.init(key=jr.key(0), X=jnp.arange(4.0))
+    # Unwrap the test suite's runtime type checker to reach `run`'s own check.
+    run = inspect.unwrap(AbstractScanNNTrainer.run)
+    with pytest.raises(ValueError, match="epoch_keys"):
+        run(
+            trainer,
+            carry,
+            epoch_data,
+            num_epochs=2,
+            batch_size=2,
+            key=jr.key(1),
+            epoch_keys="bogus",
+        )

@@ -659,8 +659,9 @@ class AbstractScanNNTrainer(Generic[CarryT, InputT, OutputT], metaclass=abc.ABCM
             offsets. Default: 0.
         total_epochs : int | Array | None, optional
             Planned number of epochs across all calls, possibly traced. If
-            given, it is passed to the hooks as ``total_epochs``. Default:
-            None, which passes nothing.
+            given, it is passed to the hooks as ``total_epochs``. Under
+            ``jit=True`` a Python int is part of the compile-cache key, as for
+            ``epoch_offset``. Default: None, which passes nothing.
         epoch_keys : {"split", "fold_in"}, optional
             How each epoch's key derives from ``key``. ``"split"`` (default)
             uses ``jr.split(key, num_epochs)[i]``, which depends on
