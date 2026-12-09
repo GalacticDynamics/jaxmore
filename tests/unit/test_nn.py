@@ -711,3 +711,132 @@ def test_run_with_an_unsortable_dict_field(*, jit: bool) -> None:
     trainer = _DictFieldTrainer(_sum_step, masked_mean, {1: 1.0, "b": 2.0})
     baseline = _run(_TrivialTrainer(make_step=_sum_step, loss_agg_fn=masked_mean))
     assert jnp.allclose(_run(trainer, jit=jit), baseline)
+
+
+# ============================================================================
+# AbstractScanNNTrainer -- resumable epochs
+# ============================================================================
+
+_TOTAL = 7
+
+
+class _ResumableTrainer(_TrivialTrainer):
+    """Carry ``(w, key, lams)``; a ramp schedule over the planned total."""
+
+    def init(self, *, key: Array, X: Array) -> tuple[tuple, tuple]:
+        carry = (jnp.asarray(1.0), jr.fold_in(key, 1), jnp.full(_TOTAL, -1.0))
+        return carry, (jnp.arange(len(X)) < len(X) - 1, (X,))
+
+    def prepare_step_kw(
+        self,
+        /,
+        *,
+        epoch_idx: Array,
+        num_epochs: int,
+        epoch_key: Array,
+        total_epochs: Array,
+    ) -> dict[str, Any]:
+        del num_epochs, epoch_key
+        frac = jnp.clip(epoch_idx / jnp.maximum(total_epochs - 1, 1), 0.0, 1.0)
+        return {"lam": frac, "epoch_idx": epoch_idx}
+
+
+def _resumable_step(
+    carry: Any, batch_inputs: tuple, *, lam: Array, epoch_idx: Array
+) -> tuple[Array, Any]:
+    """Order-dependent update that uses the carry's own key."""
+    w, key, lams = carry
+    key, sub = jr.split(key)
+    batch_mask, (x,) = batch_inputs
+    w = 0.9 * w + lam * masked_mean(x, batch_mask) + 0.1 * jr.normal(sub)
+    return w, (w, key, lams.at[epoch_idx].set(lam))
+
+
+def _resumable_run(
+    carry: Any, data: Any, num_epochs: int, *, jit: bool, **kw: Any
+) -> tuple[Any, Array]:
+    trainer = _ResumableTrainer(make_step=_resumable_step, loss_agg_fn=masked_mean)
+    return trainer.run(
+        carry,
+        data,
+        num_epochs=num_epochs,
+        batch_size=2,
+        key=jr.key(3),
+        epoch_keys="fold_in",
+        total_epochs=_TOTAL,
+        jit=jit,
+        **kw,
+    )
+
+
+@pytest.mark.parametrize("mode", ["eager", "run_jit", "outer_jax_jit"])
+def test_run_in_chunks_matches_one_run(mode: str) -> None:
+    """``run(n1)`` then ``run(n2, epoch_offset=n1)`` equals ``run(n1 + n2)``."""
+    n1, n2 = 3, _TOTAL - 3
+    trainer = _ResumableTrainer(make_step=_resumable_step, loss_agg_fn=masked_mean)
+    carry0, data = trainer.init(key=jr.key(0), X=jnp.arange(5.0))
+    jit = mode == "run_jit"
+
+    full_carry, full_losses = _resumable_run(carry0, data, _TOTAL, jit=jit)
+
+    if mode == "outer_jax_jit":
+        # The offset is a tracer here, as it is when read from a State.
+        second = jax.jit(
+            lambda c, off: _resumable_run(c, data, n2, jit=False, epoch_offset=off)
+        )
+    else:
+
+        def second(c: Any, off: Array) -> tuple[Any, Array]:
+            return _resumable_run(c, data, n2, jit=jit, epoch_offset=off)
+
+    mid_carry, losses1 = _resumable_run(carry0, data, n1, jit=jit)
+    end_carry, losses2 = second(mid_carry, jnp.asarray(n1))
+
+    np.testing.assert_array_equal(jnp.concatenate([losses1, losses2]), full_losses)
+    # Final parameters, the carry's own key, and every schedule value.
+    np.testing.assert_array_equal(end_carry[0], full_carry[0])
+    np.testing.assert_array_equal(jr.key_data(end_carry[1]), jr.key_data(full_carry[1]))
+    np.testing.assert_array_equal(end_carry[2], full_carry[2])
+    np.testing.assert_allclose(full_carry[2], jnp.linspace(0.0, 1.0, _TOTAL))
+
+
+class _RecordingTrainer(_TrivialTrainer):
+    """Emits each epoch's index and key data through `make_step`'s loss."""
+
+    def prepare_step_kw(
+        self, /, *, epoch_idx: Array, num_epochs: int, epoch_key: Array
+    ) -> dict[str, Any]:
+        del num_epochs
+        return {"rec": jnp.sum(jr.key_data(epoch_key)) * 100 + epoch_idx}
+
+
+def _recording_step(
+    carry: Any, batch_inputs: tuple, *, rec: Array
+) -> tuple[Array, Any]:
+    del batch_inputs
+    return jnp.asarray(rec, dtype=float), carry
+
+
+@pytest.mark.parametrize("jit", [True, False])
+def test_run_defaults_keep_split_keys_and_local_indices(*, jit: bool) -> None:
+    """By default epoch keys are ``jr.split(key, n)`` and indices are ``arange(n)``.
+
+    The hook also uses the old signature, without ``total_epochs``.
+    """
+    n, key = 4, jr.key(5)
+    trainer = _RecordingTrainer(make_step=_recording_step, loss_agg_fn=masked_mean)
+    carry, epoch_data = trainer.init(key=jr.key(0), X=jnp.arange(4.0))
+    _, losses = trainer.run(
+        carry, epoch_data, num_epochs=n, batch_size=2, key=key, jit=jit
+    )
+    keys = jr.split(key, n)
+    expected = jnp.sum(jr.key_data(keys), axis=-1) * 100 + jnp.arange(n)
+    np.testing.assert_array_equal(losses, expected.astype(float))
+
+
+def test_run_rejects_unknown_epoch_keys() -> None:
+    """A typo in ``epoch_keys`` fails rather than silently using "split"."""
+    trainer = _TrivialTrainer(make_step=_sum_step, loss_agg_fn=masked_mean)
+    # The test suite's runtime type checker catches it before `run`'s own check.
+    with pytest.raises((ValueError, TypeCheckError), match="epoch_keys"):
+        _run(trainer, epoch_keys="bogus")
