@@ -30,6 +30,7 @@ requires-python = ">=3.11"
 "Bug Tracker" = "https://github.com/GalacticDynamics/jaxmore/issues"
 Changelog     = "https://github.com/GalacticDynamics/jaxmore/releases"
 Discussions   = "https://github.com/GalacticDynamics/jaxmore/discussions"
+Documentation = "https://galacticdynamics.github.io/jaxmore/"
 Homepage      = "https://github.com/GalacticDynamics/jaxmore"
 
 [project.optional-dependencies]
@@ -48,9 +49,18 @@ dev = [
   "ipykernel>=6.29.5",
   "cz-conventional-gitmoji>=0.6.1",
   { include-group = "build" },
+  { include-group = "docs" },
   { include-group = "lint" },
   { include-group = "nox" },
   { include-group = "test" },
+]
+docs = [
+  "equinox>=0.11.0",
+  "jax-tqdm>=0.1.0",
+  "markdown-exec>=1.10",
+  "mkdocstrings[python]>=0.30",
+  "optax>=0.2.0",
+  "zensical>=0.1.6",
 ]
 lint = ["mypy>=1.19.0", "prek>=0.4.9", "pylint>=3.3.8"]
 nox = ["nox>=2024.10.9", "nox-uv>=0.6.3"]

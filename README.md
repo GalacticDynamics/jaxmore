@@ -7,6 +7,8 @@
     <a href="https://github.com/GalacticDynamics/jaxmore/actions"> <img alt="Actions status" src="https://github.com/GalacticDynamics/jaxmore/workflows/CI/badge.svg" /> </a>
 </p>
 
+📖 **Documentation: <https://galacticdynamics.github.io/jaxmore/>**
+
 This package provides some useful functionality that is missing in base `JAX`.
 Major features include:
 

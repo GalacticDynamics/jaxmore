@@ -5,6 +5,7 @@
 """Nox setup."""
 
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -75,6 +76,31 @@ def benchmark(s: nox.Session, /) -> None:
         "--benchmark-json=benchmark-results.json",
         *s.posargs,
     )
+
+
+# =============================================================================
+# Documentation
+
+
+@session(uv_groups=["docs"], reuse_venv=True)
+def docs(s: nox.Session, /) -> None:
+    """Build the docs. Pass "--serve" to serve them instead."""
+    if "--serve" in s.posargs:
+        s.run("zensical", "serve", *(a for a in s.posargs if a != "--serve"))
+        return
+
+    s.run("zensical", "build", "--clean", "--strict", *s.posargs)
+
+    # A code block that raises is rendered as a traceback on its page, and the
+    # build still succeeds. Look for those, since they are broken examples.
+    broken = [
+        str(page.relative_to(DIR))
+        for page in DIR.joinpath("site").rglob("*.html")
+        if "Traceback (most recent call last)"
+        in re.sub(r"<[^>]+>", "", page.read_text(encoding="utf-8"))
+    ]
+    if broken:
+        s.error("A code block failed to run on: " + ", ".join(broken))
 
 
 # =============================================================================

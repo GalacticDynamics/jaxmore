@@ -242,7 +242,7 @@ def vmap(
 ) -> Callable[..., Any]:
     """Vectorize a function with static-arg support and per-kwarg axis control.
 
-    A drop-in replacement for {func}`jax.vmap` that additionally supports:
+    A drop-in replacement for `jax.vmap` that additionally supports:
 
     - **Static args/kwargs**: bake constant arguments into a closure so they are
       never flattened or traced by JAX.
@@ -253,15 +253,15 @@ def vmap(
 
     For best performance, specify any arguments that do not change between calls
     via ``static_args`` and ``static_kw``.  This reduces the number of pytree
-    leaves that cross the {func}`jax.jit` dispatch boundary, which can
-    significantly lower call-time overhead compared to plain {func}`jax.vmap`.
+    leaves that cross the `jax.jit` dispatch boundary, which can
+    significantly lower call-time overhead compared to plain `jax.vmap`.
 
     Parameters
     ----------
     func:
         Function to vectorize.
     in_axes, out_axes:
-        Passed through to {func}`jax.vmap` for positional arguments and outputs.
+        Passed through to `jax.vmap` for positional arguments and outputs.
     in_kw:
         Controls how keyword arguments are mapped.
 
@@ -275,15 +275,15 @@ def vmap(
         the kwarg is broadcast (not mapped).
     static_args:
         Positional arguments that are *always* prepended to every call.  These
-        are baked into a closure and never seen by {func}`jax.vmap` (i.e. they
+        are baked into a closure and never seen by `jax.vmap` (i.e. they
         are not mapped). `None` (default) means no static positional arguments.
 
         .. tip::
 
            Using ``static_args`` reduces the number of pytree leaves that
-           {func}`jax.jit` must flatten and dispatch.  This can significantly
+           `jax.jit` must flatten and dispatch.  This can significantly
            lower call-time overhead compared to passing the same values as
-           regular positional arguments through plain {func}`jax.vmap`.
+           regular positional arguments through plain `jax.vmap`.
 
     static_kw:
         Keyword arguments that are *always* provided.  Merged with call-time
@@ -293,13 +293,13 @@ def vmap(
         .. tip::
 
            Using ``static_kw`` reduces the number of pytree leaves that
-           {func}`jax.jit` must flatten and dispatch.  This can significantly
+           `jax.jit` must flatten and dispatch.  This can significantly
            lower call-time overhead compared to passing the same values as
-           call-time kwargs through plain {func}`jax.vmap`.
+           call-time kwargs through plain `jax.vmap`.
 
     jit:
         If `True`, JIT-compile the wrapped function. If a ``dict``, passed as
-        keyword arguments to {func}`jax.jit`.
+        keyword arguments to `jax.jit`.
 
     Returns
     -------
@@ -313,12 +313,12 @@ def vmap(
 
     The following lists the fast paths from fastest to slowest.  In every case,
     ``static_args`` and ``static_kw`` further improve performance by reducing
-    the number of values that cross the {func}`jax.jit` dispatch boundary.
+    the number of values that cross the `jax.jit` dispatch boundary.
 
     1. **Static path** — ``in_kw=False`` (default), or ``in_kw=True`` with
        ``default_kw_axis=0``.
 
-       All kwargs are mapped along axis 0, identical to {func}`jax.vmap`. The
+       All kwargs are mapped along axis 0, identical to `jax.vmap`. The
        underlying `jax.vmap` is built once at definition time. **This is the
        fastest path** and incurs zero wrapper overhead.
 
@@ -326,7 +326,7 @@ def vmap(
 
        Only kwargs explicitly listed in ``in_kw`` receive special axis treatment
        (e.g. ``None`` to broadcast); all other call-time kwargs are mapped along
-       axis 0 by {func}`jax.vmap`'s default.  The {func}`jax.vmap` is pre-built
+       axis 0 by `jax.vmap`'s default.  The `jax.vmap` is pre-built
        once at definition time.  The only extra overhead is a cheap dict split
        when the caller passes kwargs not in ``in_kw``.
 
@@ -441,7 +441,7 @@ def vmap(
     Array([11., 12., 13.], dtype=float32)
 
     When ``in_kw`` is a ``Mapping`` and ``default_kw_axis`` is 0 (the default),
-    a kwarg fast path is used since for non-``in_kw`` kwargs {func}`jax.vmap`'s
+    a kwarg fast path is used since for non-``in_kw`` kwargs `jax.vmap`'s
     default behavior is applied.
 
     >>> def f(x, *, scale, bias):
@@ -452,7 +452,7 @@ def vmap(
     Array([10., 22., 34.], dtype=float32)
 
     Here ``scale`` is broadcast (axis ``None``) while ``bias`` — not listed in
-    ``in_kw`` — is mapped along axis 0 by {func}`jax.vmap`'s default behavior.
+    ``in_kw`` — is mapped along axis 0 by `jax.vmap`'s default behavior.
 
     """
     # Short circuit to a simpler implementation if we have the same behaviour as
